@@ -1,0 +1,357 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Quotes</title>
+<style>
+  :root{--max:900px}
+  html,body{background:#fff;color:#222;margin:0;padding:0}
+  body{font-family:Georgia,"Times New Roman",serif;line-height:1.55}
+  a{color:inherit}
+  .wrap{max-width:var(--max);margin:2rem auto;padding:0 1rem}
+  header{margin-bottom:1rem}
+  h1{font-weight:600;font-size:1.8rem;margin:0 0 .25rem}
+  .subtle{color:#666;font-size:.95rem}
+  nav.tags{display:flex;flex-wrap:wrap;gap:.35rem;margin:1rem 0}
+  nav.tags a{border:1px solid #ddd;border-radius:999px;padding:.25rem .6rem;text-decoration:none}
+  nav.tags a.active{background:#f0f0f0}
+  .controls{display:flex;gap:.5rem;flex-wrap:wrap;margin:1rem 0}
+  .controls button,.controls label{padding:.45rem .7rem;border:1px solid #ccc;border-radius:.5rem;background:#fafafa;cursor:pointer}
+  .controls input[type="search"]{flex:1 1 200px;padding:.5rem;border:1px solid #ccc;border-radius:.5rem}
+  .quote{margin:1.2rem 0;padding-bottom:1.2rem;border-bottom:1px solid #eee}
+  blockquote{margin:0;font-size:1.05rem}
+  .source{margin-top:.35rem;color:#444}
+  .source em{font-style:italic}
+  .qtags{margin-top:.35rem;display:flex;gap:.35rem;flex-wrap:wrap}
+  .tag{font-size:.9rem;border:1px solid #ddd;border-radius:999px;padding:.1rem .45rem;cursor:pointer}
+  .empty{color:#777;margin:2rem 0}
+  details.panel{margin:1.5rem 0;border:1px solid #e6e6e6;border-radius:.5rem;background:#fcfcfc}
+  details.panel summary{cursor:pointer;padding:.6rem .8rem;background:#f7f7f7;border-bottom:1px solid #eee}
+  .panel .inner{padding:.8rem}
+  .grid{display:grid;grid-template-columns:1fr;gap:.6rem}
+  .grid textarea{width:100%;min-height:110px;padding:.5rem;border:1px solid #ccc;border-radius:.4rem;font-family:inherit}
+  .grid input{padding:.5rem;border:1px solid #ccc;border-radius:.4rem}
+  .small{font-size:.9rem;color:#666}
+  .muted{color:#777}
+  .footer{margin:2rem 0;color:#888;font-size:.9rem}
+  .pill{border:1px solid #ddd;border-radius:999px;padding:.25rem .6rem}
+  .admingrid{display:grid;grid-template-columns:1fr 1fr;gap:.6rem}
+  .admingrid input{width:100%;padding:.5rem;border:1px solid #ccc;border-radius:.4rem}
+  @media (max-width:720px){.admingrid{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1 id="pageTitle">Quotes</h1>
+    <div class="subtle" id="pageDesc">Edit on this page. Click <b>Save Public</b> to publish to your GitHub repo. Tags have shareable URLs.</div>
+    <nav class="tags" id="tagNav"></nav>
+    <div class="controls">
+      <input id="search" type="search" placeholder="Search text, source, or tag… (⌘/Ctrl+K)" />
+      <button id="btnClear">Clear</button>
+      <button id="btnExport" title="Download local drafts">Export Drafts</button>
+    </div>
+    <div class="subtle">Dataset: <span id="dataInfo">loading…</span></div>
+  </header>
+
+  <main id="list"></main>
+
+  <!-- Add quotes (local drafts) -->
+  <details class="panel">
+    <summary>Add a quote (drafts stay in *this* browser)</summary>
+    <div class="inner">
+      <div class="grid">
+        <textarea id="qText" placeholder="Quote text…"></textarea>
+        <input id="qSource" placeholder="Source (e.g., Shakespeare, Hamlet, Act II)" />
+        <input id="qTags" placeholder="Tags (comma-separated, e.g., love, war)" />
+      </div>
+      <div style="margin-top:.6rem; display:flex; gap:.5rem; flex-wrap:wrap">
+        <button id="btnAdd">Add draft</button>
+        <span class="small muted">Drafts are browser-local. Use <b>Publish → Save Public</b> to make them live.</span>
+      </div>
+    </div>
+  </details>
+
+  <!-- Publish to GitHub -->
+  <details class="panel" open>
+    <summary>Publish</summary>
+    <div class="inner">
+      <div class="small" style="margin-bottom:.5rem">
+        This will update <code>data/quotes.json</code> in your GitHub repo via the GitHub API.
+      </div>
+      <div class="admingrid">
+        <input id="ghUser" placeholder="GitHub username (e.g., MatthewSivieri)" />
+        <input id="ghRepo" placeholder="Repository (e.g., quote-garden)" />
+        <input id="ghBranch" placeholder="Branch (e.g., main)" />
+        <input id="ghPath" placeholder="Path (e.g., data/quotes.json)" />
+        <input id="ghToken" placeholder="GitHub token (repo: contents read/write)" />
+        <input id="ghCommitMsg" placeholder="Commit message (e.g., Update quotes)" />
+      </div>
+      <div style="margin-top:.6rem; display:flex; gap:.5rem; flex-wrap:wrap">
+        <button id="btnLoad">Load Public (pull from GitHub)</button>
+        <button id="btnStage">Stage Drafts → Public</button>
+        <button id="btnSave">Save Public (commit to GitHub)</button>
+        <span class="small muted">Your token is stored only in this browser (localStorage). Revoke anytime.</span>
+      </div>
+    </div>
+  </details>
+
+  <div class="footer small">
+    URLs: All <code>#all</code> · Tag <code>#tag/love</code> · Search <code>#search/war</code>.
+  </div>
+</div>
+
+<script>
+/*** CONFIG ***/
+const LS_DRAFTS = 'quotes_local_drafts_v1';
+const LS_ADMIN  = 'quotes_admin_cfg_v1';
+const RENDER_CHUNK = 400;
+
+/*** STATE ***/
+let published = []; // from GitHub file
+let drafts    = []; // local-only
+let staged    = []; // what we'll publish (published + drafts merged)
+
+/*** DOM helpers ***/
+const $ = s => document.querySelector(s);
+function escapeHtml(s){ return (s||'').replace(/[&<>]/g, ch=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[ch])); }
+
+/*** STORAGE ***/
+function loadDrafts(){ try{return JSON.parse(localStorage.getItem(LS_DRAFTS)||'[]')}catch(_){return[]} }
+function saveDrafts(v){ localStorage.setItem(LS_DRAFTS, JSON.stringify(v)); }
+function loadAdmin(){ try{return JSON.parse(localStorage.getItem(LS_ADMIN)||'{}')}catch(_){return{}} }
+function saveAdmin(v){ localStorage.setItem(LS_ADMIN, JSON.stringify(v)); }
+
+/*** DATA ***/
+function allQuotes(){ return staged.length ? staged : published.concat(drafts); }
+function allTags(){
+  const map = new Map();
+  for(const q of allQuotes()) for(const t of (q.tags||[])){ map.set(t, (map.get(t)||0)+1); }
+  return [...map.entries()].sort((a,b)=>a[0].localeCompare(b[0]));
+}
+
+/*** RENDERING ***/
+const list=$('#list'), tagNav=$('#tagNav'), title=$('#pageTitle'), desc=$('#pageDesc'), searchInput=$('#search');
+
+function renderNav(active){
+  const items = [ ['All', '#all', null], ...allTags().map(([t,c])=>[`${t} (${c})`, `#tag/${encodeURIComponent(t)}`, t]) ];
+  tagNav.innerHTML = items.map(([label, href, t])=>`<a href="${href}" class="${active===t?'active':''}">${label}</a>`).join('');
+}
+
+function renderList(filter){
+  let qs = allQuotes();
+  if(filter?.type==='tag'){
+    const tag = filter.value.toLowerCase();
+    qs = qs.filter(q => (q.tags||[]).some(t=>t.toLowerCase()===tag));
+    title.textContent = `Quotes — ${filter.value}`;
+    desc.textContent = `Tag: ${filter.value}`;
+  } else if(filter?.type==='search'){
+    const term = filter.value.toLowerCase();
+    qs = qs.filter(q => (q.text+" "+(q.source||"")+" "+(q.tags||[]).join(" ")).toLowerCase().includes(term));
+    title.textContent = `Quotes — “${filter.value}”`;
+    desc.textContent = `Search results for "${filter.value}"`;
+  } else {
+    title.textContent = 'Quotes';
+    desc.textContent = 'Edit on this page. Click Save Public to publish to your GitHub repo. Tags have shareable URLs.';
+  }
+
+  const total = qs.length;
+  $('#dataInfo').textContent = `${published.length} public + ${drafts.length} drafts (showing ${total})${staged.length?' • staging on':''}`;
+
+  list.innerHTML = '';
+  if(!qs.length){ list.innerHTML = `<div class="empty">No quotes yet.</div>`; renderNav(filter?.type==='tag'?filter.value:null); return; }
+
+  let i = 0;
+  function pump(){
+    const frag = document.createDocumentFragment();
+    for(let c=0;c<RENDER_CHUNK && i<qs.length;c++,i++){
+      const q = qs[i];
+      const art = document.createElement('article');
+      art.className = 'quote';
+      const tags = (q.tags||[]).map(t=>`<span class="tag" data-tag="${escapeHtml(t)}">${escapeHtml(t)}</span>`).join(' ');
+      const source = q.source ? `<div class="source">— <em>${escapeHtml(q.source)}</em></div>` : '';
+      art.innerHTML = `<blockquote>“${escapeHtml(q.text)}”</blockquote>${source}<div class="qtags">${tags}</div>`;
+      frag.appendChild(art);
+    }
+    list.appendChild(frag);
+    if(i < qs.length) { requestIdleCallback ? requestIdleCallback(pump) : setTimeout(pump, 0); }
+    else { list.querySelectorAll('.tag').forEach(el=>el.addEventListener('click', e=>{ location.hash = `#tag/${encodeURIComponent(e.currentTarget.getAttribute('data-tag'))}`; })); }
+  }
+  pump();
+  renderNav(filter?.type==='tag'?filter.value:null);
+}
+
+/*** ROUTER ***/
+function parseRoute(){
+  const h = location.hash.replace(/^#/,'');
+  if(!h || h==='all') return {type:'all'};
+  const [kind, ...rest] = h.split('/');
+  const value = decodeURIComponent((rest.join('/')||'').trim());
+  if(kind==='tag' && value) return {type:'tag', value};
+  if(kind==='search' && value) return {type:'search', value};
+  return {type:'all'};
+}
+function onRoute(){
+  const route = parseRoute();
+  if(route.type==='search') searchInput.value = route.value; else searchInput.value = '';
+  renderList(route);
+}
+window.addEventListener('hashchange', onRoute);
+
+/*** EDITOR ***/
+const qText=$('#qText'), qSource=$('#qSource'), qTags=$('#qTags');
+$('#btnAdd').addEventListener('click', ()=>{
+  const text = (qText.value||'').trim();
+  if(!text){ alert('Please enter quote text.'); return; }
+  const q = {
+    text,
+    source: (qSource.value||'').trim(),
+    tags: (qTags.value||'').split(',').map(s=>s.trim()).filter(Boolean)
+  };
+  drafts.push(q); saveDrafts(drafts);
+  qText.value = qSource.value = qTags.value = '';
+  onRoute();
+});
+$('#btnExport').addEventListener('click', ()=>{
+  const data = JSON.stringify(drafts, null, 2);
+  const blob = new Blob([data], {type:'application/json'});
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'my-local-drafts.json';
+  a.click();
+  URL.revokeObjectURL(a.href);
+});
+
+/*** SEARCH ***/
+const searchInput=$('#search');
+$('#btnClear').addEventListener('click', ()=>{ searchInput.value=''; location.hash = '#all'; });
+searchInput.addEventListener('keydown', (e)=>{
+  if(e.key==='Enter'){ const v = searchInput.value.trim(); location.hash = v ? `#search/${encodeURIComponent(v)}` : '#all'; }
+  if((e.ctrlKey||e.metaKey) && e.key.toLowerCase()==='k'){ e.preventDefault(); searchInput.focus(); }
+});
+
+/*** GITHUB API ***/
+function getAdmin(){
+  const cfg = loadAdmin();
+  return {
+    user:  $('#ghUser').value || cfg.user || '',
+    repo:  $('#ghRepo').value || cfg.repo || '',
+    branch:$('#ghBranch').value || cfg.branch || 'main',
+    path:  $('#ghPath').value || cfg.path || 'data/quotes.json',
+    token: $('#ghToken').value || cfg.token || '',
+    msg:   $('#ghCommitMsg').value || `Update quotes (${new Date().toISOString().slice(0,10)})`
+  };
+}
+function setAdmin(cfg){
+  $('#ghUser').value = cfg.user||'';
+  $('#ghRepo').value = cfg.repo||'';
+  $('#ghBranch').value = cfg.branch||'main';
+  $('#ghPath').value = cfg.path||'data/quotes.json';
+  $('#ghToken').value = cfg.token||'';
+  $('#ghCommitMsg').value = cfg.msg||'';
+}
+async function ghFetch(method, url, token, body){
+  const res = await fetch(url, {
+    method,
+    headers: {
+      'Accept': 'application/vnd.github+json',
+      'Authorization': `Bearer ${token}`
+    },
+    body: body ? JSON.stringify(body) : undefined
+  });
+  if(!res.ok){
+    const text = await res.text();
+    throw new Error(`GitHub ${res.status}: ${text}`);
+  }
+  return res.json();
+}
+function b64(s){ return btoa(unescape(encodeURIComponent(s))); }
+
+$('#btnLoad').addEventListener('click', async ()=>{
+  try{
+    const a = getAdmin();
+    if(!a.user||!a.repo||!a.path||!a.token) throw new Error('Missing user/repo/path/token');
+    saveAdmin(a);
+    const url = `https://api.github.com/repos/${a.user}/${a.repo}/contents/${encodeURIComponent(a.path)}?ref=${encodeURIComponent(a.branch)}`;
+    const data = await ghFetch('GET', url, a.token);
+    const content = JSON.parse(decodeURIComponent(escape(atob(data.content))));
+    if(!Array.isArray(content)) throw new Error('File is not a JSON array');
+    published = content;
+    staged = []; // clear staging
+    onRoute();
+    alert('Loaded current public data from GitHub.');
+  }catch(e){ alert('Load failed: ' + e.message); }
+});
+
+$('#btnStage').addEventListener('click', ()=>{
+  // Merge: published + drafts (dedupe by text+source)
+  const seen = new Set();
+  const key = q => (q.text||'').trim() + '||' + (q.source||'').trim();
+  const merged = [];
+  for(const q of published){ const k=key(q); if(!seen.has(k)){ seen.add(k); merged.push(q); } }
+  for(const q of drafts){ const k=key(q); if(!seen.has(k)){ seen.add(k); merged.push(q); } }
+  staged = merged;
+  onRoute();
+  alert('Drafts staged. Review the page, then click Save Public.');
+});
+
+$('#btnSave').addEventListener('click', async ()=>{
+  try{
+    const a = getAdmin();
+    if(!a.user||!a.repo||!a.path||!a.token) throw new Error('Missing user/repo/path/token');
+    saveAdmin(a);
+    // Read current SHA (needed by GitHub)
+    const getUrl = `https://api.github.com/repos/${a.user}/${a.repo}/contents/${encodeURIComponent(a.path)}?ref=${encodeURIComponent(a.branch)}`;
+    const cur = await ghFetch('GET', getUrl, a.token);
+    const sha = cur.sha;
+
+    const body = {
+      message: a.msg,
+      content: b64(JSON.stringify(staged.length?staged:published.concat(drafts), null, 2)),
+      sha,
+      branch: a.branch
+    };
+    const putUrl = `https://api.github.com/repos/${a.user}/${a.repo}/contents/${encodeURIComponent(a.path)}`;
+    await ghFetch('PUT', putUrl, a.token, body);
+    // After save, treat staged as published and clear drafts
+    published = staged.length? JSON.parse(JSON.stringify(staged)) : published.concat(drafts);
+    drafts = []; saveDrafts(drafts);
+    staged = [];
+    onRoute();
+    alert('Saved to GitHub. Public site updated.');
+  }catch(e){ 
+    // If file doesn’t exist yet, create it without sha
+    if(/404/.test(String(e))){
+      try{
+        const a = getAdmin(); saveAdmin(a);
+        const body = {
+          message: a.msg || 'Create quotes.json',
+          content: b64(JSON.stringify(staged.length?staged:published.concat(drafts), null, 2)),
+          branch: a.branch
+        };
+        const putUrl = `https://api.github.com/repos/${a.user}/${a.repo}/contents/${encodeURIComponent(a.path)}`;
+        await ghFetch('PUT', putUrl, a.token, body);
+        published = staged.length? JSON.parse(JSON.stringify(staged)) : published.concat(drafts);
+        drafts = []; saveDrafts(drafts);
+        staged = [];
+        onRoute();
+        alert('Created and saved to GitHub. Public site updated.');
+      } catch(e2){ alert('Save failed: ' + e2.message); }
+    } else {
+      alert('Save failed: ' + e.message);
+    }
+  }
+});
+
+/*** BOOT ***/
+(function init(){
+  try{ localStorage.setItem('__t','1'); localStorage.removeItem('__t'); } catch(e){ alert("Heads up: localStorage is unavailable (private browsing?). Drafts and admin settings won't persist."); }
+  drafts = loadDrafts();
+  setAdmin(loadAdmin());
+  renderNav(null);
+  onRoute();
+})();
+</script>
+</body>
+</html>
